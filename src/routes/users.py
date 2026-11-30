@@ -1,4 +1,3 @@
-import uuid
 from http import HTTPStatus
 from typing import Annotated
 
@@ -6,12 +5,14 @@ from dishka.integrations.fastapi import FromDishka, DishkaRoute
 from fastapi import APIRouter, HTTPException
 from fastapi.params import Depends
 
-from src.dependencies import get_current_user_id
-from src.dtos.auth import TokenReturnDTO, RefreshTokenRequestDTO
+from src.dependencies import get_current_user, UserRoleChecker
+from src.dtos.auth import TokenReturnDTO, RefreshTokenRequestDTO, VerifiedTokenReturnDTO
 from src.dtos.users import UserCreateDTO, UserReadDTO, UserLoginDTO
 from src.exceptions.auth import RefreshTokenExpired, RefreshTokenReused, RefreshTokenNotFound
-from src.exceptions.users import EmailAlreadyExistsException, UsernameAlreadyExistsException, EmailNotFoundException
-from src.exceptions.users import InvalidCredentialsException, UserNotFoundException
+from src.exceptions.users import EmailAlreadyExistsException, UsernameAlreadyExistsException, EmailNotFoundException, \
+    UserAccessDeniedException
+from src.exceptions.users import InvalidCredentialsException
+from src.models.enums import UserRole
 from src.services.user_service import UserService
 
 router = APIRouter(
@@ -53,17 +54,16 @@ async def login(dto: UserLoginDTO, service: FromDishka[UserService]):
             status_code=HTTPStatus.UNAUTHORIZED,
             detail=e.message,
         )
-
-
-@router.get("/me", response_model=UserReadDTO)
-async def get_me(service: FromDishka[UserService], user_id: Annotated[uuid.UUID, Depends(get_current_user_id)]):
-    try:
-        return await service.get_by_id(user_id)
-    except UserNotFoundException as e:
+    except UserAccessDeniedException as e:
         raise HTTPException(
-            status_code=HTTPStatus.NOT_FOUND,
+            status_code=HTTPStatus.FORBIDDEN,
             detail=e.message,
         )
+
+
+@router.get("/me", response_model=VerifiedTokenReturnDTO)
+async def get_me(user: Annotated[VerifiedTokenReturnDTO, Depends(get_current_user)]):
+    return user
 
 
 @router.post("/refresh", response_model=TokenReturnDTO)
@@ -75,6 +75,22 @@ async def refresh(service: FromDishka[UserService], dto: RefreshTokenRequestDTO)
             status_code=HTTPStatus.UNAUTHORIZED,
             detail=e.message,
         )
+    except UserAccessDeniedException as e:
+        raise HTTPException(
+            status_code=HTTPStatus.FORBIDDEN,
+            detail=e.message,
+        )
+
+
+@router.get("/admin-only", response_model=VerifiedTokenReturnDTO)
+async def admin_only(user: Annotated[VerifiedTokenReturnDTO, Depends(UserRoleChecker([UserRole.ADMIN]))]):
+    return user
+
+
+@router.get("/seller-or-admin", response_model=VerifiedTokenReturnDTO)
+async def seller_or_admin(
+        user: Annotated[VerifiedTokenReturnDTO, Depends(UserRoleChecker([UserRole.ADMIN, UserRole.SELLER]))]):
+    return user
 
 
 @router.post("/logout", status_code=HTTPStatus.NO_CONTENT)

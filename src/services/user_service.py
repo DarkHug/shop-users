@@ -3,13 +3,15 @@ import uuid
 from datetime import datetime, timezone
 
 import jwt
+from pydantic import ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.dtos.auth import TokenReturnDTO
+from src.dtos.auth import TokenReturnDTO, VerifiedTokenReturnDTO
 from src.dtos.users import UserCreateDTO, UserCreateDBDTO
 from src.exceptions.auth import AccessTokenExpired, AccessTokenInvalid
 from src.exceptions.auth import RefreshTokenNotFound, RefreshTokenReused, RefreshTokenExpired
-from src.exceptions.users import EmailNotFoundException, InvalidCredentialsException, UserNotFoundException
+from src.exceptions.users import EmailNotFoundException, InvalidCredentialsException, UserNotFoundException, \
+    UserAccessDeniedException
 from src.models import User
 from src.repos.refresh_token_repo import RefreshTokenRepository
 from src.repos.user_repo import UserRepository
@@ -63,15 +65,20 @@ class UserService:
         if stored_token is None:
             raise RefreshTokenNotFound
         user_id = stored_token.user_id
+        user = await self._user_repository.get_by_id(user_id)
         if stored_token.revoked:
             await self._refresh_token_repo.revoke_all_for_user(user_id=user_id)
             await self._session.commit()
             raise RefreshTokenReused
+
+        if user is None or not user.is_active:
+            raise UserAccessDeniedException
+
         if stored_token.expires_at < datetime.now(timezone.utc):
             raise RefreshTokenExpired
 
         await self._refresh_token_repo.revoke(stored_token)
-        result = await self._token_service.create_token_pair(user_id=user_id)
+        result = await self._token_service.create_token_pair(user_id=user_id, role=user.role)
         await self._session.commit()
         return result
 
@@ -81,12 +88,18 @@ class UserService:
         except EmailNotFoundException:
             raise InvalidCredentialsException
 
+
         if user.hashed_password is None or not self._password_hash.verify(
-            password, user.hashed_password, user.password_salt
+                plain_password=password,
+                db_password=user.hashed_password,
+                salt=user.password_salt
         ):
             raise InvalidCredentialsException
 
-        res = await self._token_service.create_token_pair(user_id=user.id)
+        if not user.is_active:
+            raise UserAccessDeniedException
+
+        res = await self._token_service.create_token_pair(user_id=user.id, role=user.role)
         await self._session.commit()
         return res
 
@@ -105,12 +118,20 @@ class UserService:
             raise UserNotFoundException
         return result
 
-    def verify_access_token(self, token: str) -> uuid.UUID:
+    def verify_access_token(self, token: str) -> VerifiedTokenReturnDTO:
         try:
-            payload = jwt.decode(token, self._secret, algorithms=[self._algorithm])
-        except jwt.ExpiredSignatureError:
-            raise AccessTokenExpired
-        except jwt.InvalidTokenError:
-            raise AccessTokenInvalid
+            payload = jwt.decode(token, self._secret, algorithms=[self._algorithm],
+                                 options={"require": ["sub", "role", "exp"]})
+        except jwt.ExpiredSignatureError as e:
+            raise AccessTokenExpired from e
+        except jwt.InvalidTokenError as e:
+            raise AccessTokenInvalid from e
 
-        return uuid.UUID(payload.get("sub"))
+        try:
+            return VerifiedTokenReturnDTO(
+                sub=payload.get("sub"),
+                role=payload.get("role"),
+            )
+        except ValidationError as e:
+            raise AccessTokenInvalid from e
+

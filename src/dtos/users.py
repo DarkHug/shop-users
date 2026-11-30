@@ -2,6 +2,8 @@ import re
 import uuid
 
 from pydantic import BaseModel, field_validator, EmailStr
+
+from src.models.enums import UserRole
 from src.models.oauth import Provider
 
 class UserCreateDTO(BaseModel):
@@ -55,7 +57,7 @@ class UserReadDTO(BaseModel):
     username: str | None
     email: EmailStr
     is_verified: bool
-
+    role: UserRole
 
 class UserLoginDTO(BaseModel):
     email: EmailStr

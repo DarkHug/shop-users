@@ -19,3 +19,7 @@ class UserNotFoundException(ApplicationException):
 
 class InvalidCredentialsException(ApplicationException):
     MESSAGE = "Invalid credentials"
+
+
+class UserAccessDeniedException(ApplicationException):
+    MESSAGE = "User access denied"

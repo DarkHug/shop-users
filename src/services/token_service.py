@@ -17,8 +17,8 @@ class TokenService:
         self._refresh_token_repo = refresh_token_repo
         self._refresh_ttl_day = refresh_ttl_day
 
-    async def create_token_pair(self, user_id: uuid.UUID) -> TokenReturnDTO:
-        access_token = self._jwt_service.create_access_token(user_id)
+    async def create_token_pair(self, user_id: uuid.UUID, role: str) -> TokenReturnDTO:
+        access_token = self._jwt_service.create_access_token(user_id, role)
         raw_refresh_token = secrets.token_urlsafe(64)
 
         db_dto = RefreshTokenCreateDBDTO(
